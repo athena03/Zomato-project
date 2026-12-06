@@ -55,6 +55,8 @@ def clean_orders(df, log=None):
     log.append(("Step 4: remove impossible values", len(df), count_missing(df)))
 
     return df
+
+
 def check_cleaned(df):
     """Assertion checks that fail loudly if cleaning left anything wrong."""
     assert not df.duplicated().any(), "duplicate rows remain"
@@ -67,3 +69,39 @@ def check_cleaned(df):
         "an order_ts is outside the stated window"
     assert pd.api.types.is_numeric_dtype(df["order_value_inr"]), \
         "order_value_inr is not numeric"
+
+
+def split_orders(clean):
+    """80/20 split, seed 42, stratified on cancelled so both sets have the same cancel rate."""
+    from sklearn.model_selection import train_test_split
+    train, test = train_test_split(
+        clean, test_size=0.2, random_state=42, stratify=clean["cancelled"]
+    )
+    return train.reset_index(drop=True), test.reset_index(drop=True)
+
+
+def flag_outliers(train, test):
+    """Add is_value_outlier using IQR fences learned from the TRAINING set only."""
+    q1 = train["order_value_inr"].quantile(0.25)
+    q3 = train["order_value_inr"].quantile(0.75)
+    iqr = q3 - q1
+    low, high = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    train, test = train.copy(), test.copy()
+    for part in (train, test):
+        outside = (part["order_value_inr"] < low) | (part["order_value_inr"] > high)
+        part["is_value_outlier"] = outside.astype(int)
+    return train, test
+
+
+def impute_train_test(train, test):
+    """Fill gaps with medians (numbers) and the mode (weather), learned from TRAIN only."""
+    train, test = train.copy(), test.copy()
+    num_cols = ["distance_km", "prep_time_min", "rider_load"]
+    medians = train[num_cols].median()
+    weather_mode = train["weather"].mode()[0]
+    for part in (train, test):
+        part[num_cols] = part[num_cols].fillna(medians)
+        part["weather"] = part["weather"].fillna(weather_mode)
+    for part in (train, test):
+        assert part[MISSING_COLS].isna().sum().sum() == 0, "missing values remain"
+    return train, test
