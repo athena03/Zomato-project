@@ -1,0 +1,57 @@
+"""Cleaning functions for the orders table (Part A)."""
+import numpy as np
+import pandas as pd
+
+# The four columns whose missing cells we count after every cleaning step.
+MISSING_COLS = ["distance_km", "prep_time_min", "rider_load", "weather"]
+
+
+def count_missing(df):
+    """Total number of missing cells across the four tracked columns."""
+    return int(df[MISSING_COLS].isna().sum().sum())
+
+
+def clean_orders(df, log=None):
+    """Apply the four cleaning steps in order.
+
+    If you pass an empty list as `log`, one (step, rows, missing) entry is
+    appended after each step, so the caller can write the audit table.
+    """
+    if log is None:
+        log = []
+    log.append(("Raw file", len(df), count_missing(df)))
+
+    # Cleaning step 1: remove exact duplicate rows, keep the first copy.
+    df = df.drop_duplicates(keep="first").copy()
+    log.append(("Step 1: remove duplicates", len(df), count_missing(df)))
+
+    # Cleaning step 2: standardise text.
+    for col in ["city", "weather", "payment_mode"]:
+        df[col] = df[col].str.strip()
+    df["city"] = df["city"].str.title()
+    df["city"] = df["city"].replace({"Bangalore": "Bengaluru"})
+    df["weather"] = df["weather"].replace({"NA": np.nan})
+    log.append(("Step 2: standardise strings", len(df), count_missing(df)))
+
+    # Cleaning step 3: correct types.
+    value_text = (
+        df["order_value_inr"].astype(str)
+        .str.replace("INR", "", regex=False)
+        .str.replace(",", "", regex=False)
+        .str.strip()
+    )
+    df["order_value_inr"] = value_text.astype(float)
+
+    ts = df["order_ts"].astype(str).str.strip()
+    year_first = ts.str.match(r"^\d{4}-")
+    parsed_a = pd.to_datetime(ts[year_first], format="%Y-%m-%d %H:%M")
+    parsed_b = pd.to_datetime(ts[~year_first], format="%d/%m/%Y %H:%M")
+    df["order_ts"] = pd.concat([parsed_a, parsed_b]).reindex(df.index)
+    log.append(("Step 3: correct types", len(df), count_missing(df)))
+
+    # Cleaning step 4: remove impossible values.
+    impossible = (df["items"] == 0) | (df["distance_km"] < 0)
+    df = df[~impossible].reset_index(drop=True)
+    log.append(("Step 4: remove impossible values", len(df), count_missing(df)))
+
+    return df
