@@ -55,3 +55,15 @@ def clean_orders(df, log=None):
     log.append(("Step 4: remove impossible values", len(df), count_missing(df)))
 
     return df
+def check_cleaned(df):
+    """Assertion checks that fail loudly if cleaning left anything wrong."""
+    assert not df.duplicated().any(), "duplicate rows remain"
+    cities = {"Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune"}
+    assert set(df["city"].unique()) == cities, "unexpected city values"
+    assert (df["items"] >= 1).all(), "an order has fewer than 1 item"
+    assert (df["distance_km"].dropna() > 0).all(), "a distance is not positive"
+    assert df["order_ts"].notna().all(), "an order_ts did not parse"
+    assert df["order_ts"].between("2026-01-01 00:00", "2026-04-30 23:59").all(), \
+        "an order_ts is outside the stated window"
+    assert pd.api.types.is_numeric_dtype(df["order_value_inr"]), \
+        "order_value_inr is not numeric"
