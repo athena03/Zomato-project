@@ -5,6 +5,36 @@
 - **Business brief:** show customers a delivery time they can trust.
 - **Target:** `delivery_time_min`, the minutes from order to delivery.
 - **Problem type:** supervised regression (predict a number).
-- **Success metric:** RMSE (root mean squared error), measured in minutes. It is the typical size of a prediction error and punishes big misses more than small ones.
+- **Success metric:** RMSE (root mean squared error), in minutes. It is the typical size of a prediction error and punishes big misses more than small ones.
 - **Baseline:** predict the training-set mean (53.92 min) for every order. Its test RMSE is **14.75 min** (a reporting figure; nothing is chosen with it).
 - **Success criterion:** the final model must reduce test RMSE by at least 30 percent, that is to **10.32 min or lower**.
+
+## Features and preprocessing
+
+`build_features(df, freq_counts)` is the first step of every pipeline (`FunctionTransformer` with `kw_args`). It joins `restaurants.csv`, extracts the hour and a peak-hour flag (19 to 21), encodes the hour with sine and cosine, frequency-encodes `restaurant_id`, and creates an interaction (`distance_x_rain` = distance_km x rainy-weather indicator) and a binned feature (`value_band` from `order_value_inr`: low up to 400, medium up to 800, high up to 1,500, very_high above).
+
+The restaurant counts come from the training set only and use no target, so computing them once on the whole training set is acceptable; they travel inside the saved pipeline.
+
+Preprocessing is a column transformer fitted on training data only: median imputation and scaling for numeric columns, most-frequent imputation and one-hot encoding for categorical columns (unknown categories ignored). The linear-family models use `drop="first"`, so each dummy is a difference from a baseline category (the alphabetically first category).
+
+**Rank check:** the linear-family design matrix has 30 columns plus an intercept = 31; `np.linalg.matrix_rank` returns **31**, so it has full column rank.
+
+Numeric features (13): items, order_value_inr, distance_km, rider_load, promo_used, rating, avg_prep_min, price_tier, hour_sin, hour_cos, is_peak_hour, restaurant_freq, distance_x_rain.
+
+Categorical features (5): city, weather, payment_mode, cuisine, value_band.
+
+## Leakage register
+
+| Column | Decision | Reason |
+| --- | --- | --- |
+| order_id | Excluded | An identifier with no predictive meaning. |
+| customer_id | Excluded | An identifier; the ETA does not use customer history. |
+| restaurant_id | Replaced | Used only through `restaurant_freq` and the joined restaurant attributes. |
+| order_ts | Replaced | Used only through hour, peak-hour flag and sine/cosine of the hour. |
+| delivery_time_min | Excluded | This is the target. |
+| cancelled | Excluded | An outcome known only after the order ends. |
+| refund_issued | Excluded | Recorded after the order outcome, so unavailable when the estimate is shown. |
+| is_value_outlier | Excluded | Derived from `order_value_inr` with thresholds learned in Part A; redundant. |
+| prep_time_min | **Excluded** | The order's actual kitchen preparation time is only known once the kitchen has finished cooking, which is after the estimate is shown. The restaurant's typical `avg_prep_min`, known in advance, is used instead. |
+| rider_load | **Kept** | The number of orders already assigned to the rider is a live dispatch quantity that the system knows when the order is allocated, before the estimate is displayed. Part E must supply it at serving time. |
+
