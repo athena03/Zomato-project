@@ -1,11 +1,17 @@
+import hashlib
+import json
 import os
 import numpy as np
 import pandas as pd
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
+from sklearn.base import clone
 from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold, cross_validate
+from sklearn.neighbors import KNeighborsRegressor
 
-from src.features import build_features, make_preprocessor, NUMERIC, CATEGORICAL
+from src.features import (build_features, make_preprocessor, split_eta_validation,
+                          NUMERIC, CATEGORICAL)
 
 train = pd.read_csv("data/train.csv")      # cleaned, missing values still present
 test = pd.read_csv("data/test.csv")
@@ -104,6 +110,111 @@ report += [
     "| rider_load | **Kept** | The number of orders already assigned to the rider is a live dispatch quantity that the system knows when the order is allocated, before the estimate is displayed. Part E must supply it at serving time. |",
     "",
 ]
+
+
+# =====================================================================
+# Experiment tracking helpers (every run goes into experiments/experiment_log.csv)
+# =====================================================================
+with open("data/train.csv", "rb") as fh:
+    DATA_VERSION = hashlib.sha256(fh.read()).hexdigest()
+
+CV = KFold(n_splits=5, shuffle=True, random_state=42)
+ETA_TRAIN, ETA_VAL = split_eta_validation(train)     # the one ETA validation split
+runs = []
+
+
+def rmse(y_true, y_pred):
+    return float(np.sqrt(np.mean((np.asarray(y_true) - np.asarray(y_pred)) ** 2)))
+
+
+def run_experiment(run_id, model_name, estimator, params, notes=""):
+    """Cross-validate on the training set, fit on the 80% part, score the ETA validation split."""
+    cv = cross_validate(estimator, train, y_train, cv=CV,
+                        scoring="neg_root_mean_squared_error")
+    cv_scores = -cv["test_score"]
+    fitted = clone(estimator)
+    fitted.fit(ETA_TRAIN, ETA_TRAIN["delivery_time_min"])
+    val = rmse(ETA_VAL["delivery_time_min"], fitted.predict(ETA_VAL))
+    runs.append({
+        "run_id": run_id, "model": model_name, "data_version": DATA_VERSION,
+        "params_json": json.dumps(params, sort_keys=True),
+        "cv_rmse_mean": float(cv_scores.mean()), "cv_rmse_std": float(cv_scores.std()),
+        "val_rmse": val, "test_rmse": "", "test_mae": "", "test_r2": "", "notes": notes,
+    })
+    return float(cv_scores.mean()), val
+
+
+# =====================================================================
+# Task 3: linear regression and k-nearest neighbours
+# =====================================================================
+lin_cv, lin_val = run_experiment("lin_01", "LinearRegression",
+                                 make_pipeline(LinearRegression(), linear=True), {},
+                                 "drop=first dummies, scaled numerics")
+print(f"Linear regression: CV RMSE {lin_cv:.3f}, validation RMSE {lin_val:.3f}")
+
+knn_rows = []
+for k in range(3, 32, 2):
+    cv_mean, val = run_experiment(f"knn_k{k:02d}", "KNeighborsRegressor",
+                                  make_pipeline(KNeighborsRegressor(n_neighbors=k), linear=False),
+                                  {"n_neighbors": k}, "scaled features, full one-hot")
+    knn_rows.append((k, cv_mean))
+best_k, best_knn_cv = min(knn_rows, key=lambda r: r[1])
+print(f"Best k = {best_k} (CV RMSE {best_knn_cv:.3f})")
+
+# The linear model's three largest coefficients (fitted on the whole training set)
+prep = linear_pipe.named_steps["prep"]
+names = prep.get_feature_names_out()
+coefs = linear_pipe.named_steps["model"].coef_
+scaler = prep.named_transformers_["num"].named_steps["scale"]
+sd = dict(zip(NUMERIC, scaler.scale_))
+ohe = prep.named_transformers_["cat"].named_steps["onehot"]
+baseline_cat = {c: cats[0] for c, cats in zip(CATEGORICAL, ohe.categories_)}
+top = np.argsort(-np.abs(coefs))[:3]
+coef_lines = []
+for i in top:
+    name = names[i]
+    if name.startswith("num__"):
+        col = name[5:]
+        coef_lines.append(
+            f"| {col} | {coefs[i]:+.2f} | A one-standard-deviation increase in {col} "
+            f"(1 SD = {sd[col]:.2f}) changes the estimate by {coefs[i]:+.2f} minutes; "
+            f"that is {coefs[i] / sd[col]:+.2f} minutes per original unit. |")
+    else:
+        col = next(c for c in CATEGORICAL if name.startswith(f"cat__{c}_"))
+        level = name[len(f"cat__{col}_"):]
+        coef_lines.append(
+            f"| {col} = {level} | {coefs[i]:+.2f} | Compared with the baseline category "
+            f"{col} = {baseline_cat[col]}, this category adds {coefs[i]:+.2f} minutes, other things equal. |")
+for line in coef_lines:
+    print(line)
+
+report += [
+    "## Linear and distance-based models",
+    "",
+    f"Linear regression: cross-validated RMSE **{lin_cv:.3f}** min, validation RMSE {lin_val:.3f} min.",
+    "",
+    "k-nearest neighbours (scaled features), 5-fold cross-validation on the training set "
+    "(shuffle, seed 42). Mean cross-validated RMSE per k:",
+    "",
+    "| k | mean CV RMSE (min) |",
+    "| --- | --- |",
+] + [f"| {k} | {v:.3f} |" for k, v in knn_rows] + [
+    "",
+    f"The best k is **{best_k}** (CV RMSE {best_knn_cv:.3f} min).",
+    "",
+    "Three largest linear coefficients by absolute value (numeric features are standardised, "
+    "so their coefficients are minutes per one standard deviation):",
+    "",
+    "| Feature | Coefficient (min) | Meaning |",
+    "| --- | --- | --- |",
+] + coef_lines + [""]
+
+# ---- Write the experiment log ----
+os.makedirs("experiments", exist_ok=True)
+LOG_COLUMNS = ["run_id", "model", "data_version", "params_json", "cv_rmse_mean", "cv_rmse_std",
+               "val_rmse", "test_rmse", "test_mae", "test_r2", "notes"]
+pd.DataFrame(runs)[LOG_COLUMNS].to_csv("experiments/experiment_log.csv", index=False)
+print(f"Wrote experiments/experiment_log.csv ({len(runs)} runs)")
 
 os.makedirs("reports", exist_ok=True)
 with open("reports/partB_eta_model.md", "w", encoding="utf-8") as f:

@@ -38,3 +38,37 @@ Categorical features (5): city, weather, payment_mode, cuisine, value_band.
 | prep_time_min | **Excluded** | The order's actual kitchen preparation time is only known once the kitchen has finished cooking, which is after the estimate is shown. The restaurant's typical `avg_prep_min`, known in advance, is used instead. |
 | rider_load | **Kept** | The number of orders already assigned to the rider is a live dispatch quantity that the system knows when the order is allocated, before the estimate is displayed. Part E must supply it at serving time. |
 
+## Linear and distance-based models
+
+Linear regression: cross-validated RMSE **5.421** min, validation RMSE 5.420 min.
+
+k-nearest neighbours (scaled features), 5-fold cross-validation on the training set (shuffle, seed 42). Mean cross-validated RMSE per k:
+
+| k | mean CV RMSE (min) |
+| --- | --- |
+| 3 | 8.720 |
+| 5 | 8.205 |
+| 7 | 8.045 |
+| 9 | 7.956 |
+| 11 | 7.898 |
+| 13 | 7.892 |
+| 15 | 7.881 |
+| 17 | 7.884 |
+| 19 | 7.901 |
+| 21 | 7.912 |
+| 23 | 7.924 |
+| 25 | 7.941 |
+| 27 | 7.958 |
+| 29 | 7.976 |
+| 31 | 8.003 |
+
+The best k is **15** (CV RMSE 7.881 min).
+
+Three largest linear coefficients by absolute value (numeric features are standardised, so their coefficients are minutes per one standard deviation):
+
+| Feature | Coefficient (min) | Meaning |
+| --- | --- | --- |
+| weather = heavy_rain | +14.04 | Compared with the baseline category weather = clear, this category adds +14.04 minutes, other things equal. |
+| distance_km | +11.33 | A one-standard-deviation increase in distance_km (1 SD = 2.71) changes the estimate by +11.33 minutes; that is +4.18 minutes per original unit. |
+| weather = rain | +5.98 | Compared with the baseline category weather = clear, this category adds +5.98 minutes, other things equal. |
+
