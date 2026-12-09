@@ -72,3 +72,61 @@ Three largest linear coefficients by absolute value (numeric features are standa
 | distance_km | +11.33 | A one-standard-deviation increase in distance_km (1 SD = 2.71) changes the estimate by +11.33 minutes; that is +4.18 minutes per original unit. |
 | weather = rain | +5.98 | Compared with the baseline category weather = clear, this category adds +5.98 minutes, other things equal. |
 
+## Regularisation
+
+Each model's penalty strength (alpha) was chosen by 5-fold cross-validation on the training set over a logarithmic grid (ElasticNet uses l1_ratio = 0.5). Features are standardised.
+
+**Ridge**
+
+| alpha | mean CV RMSE (min) |
+| --- | --- |
+| 0.001 | 5.421 |
+| 0.003162 | 5.421 |
+| 0.01 | 5.421 |
+| 0.03162 | 5.421 |
+| 0.1 | 5.421 |
+| 0.3162 | 5.421 |
+| 1 | 5.421 |
+| 3.162 | 5.421 |
+| 10 | 5.422 |
+| 31.62 | 5.430 |
+| 100 | 5.483 |
+
+Chosen alpha: **1** (CV RMSE 5.421 min).
+
+**Lasso**
+
+| alpha | mean CV RMSE (min) |
+| --- | --- |
+| 0.0001 | 5.421 |
+| 0.0003162 | 5.421 |
+| 0.001 | 5.420 |
+| 0.003162 | 5.419 |
+| 0.01 | 5.416 |
+| 0.03162 | 5.418 |
+| 0.1 | 5.461 |
+| 0.3162 | 5.779 |
+| 1 | 6.488 |
+
+Chosen alpha: **0.01** (CV RMSE 5.416 min).
+
+**ElasticNet**
+
+| alpha | mean CV RMSE (min) |
+| --- | --- |
+| 0.0001 | 5.421 |
+| 0.0003162 | 5.421 |
+| 0.001 | 5.421 |
+| 0.003162 | 5.422 |
+| 0.01 | 5.434 |
+| 0.03162 | 5.510 |
+| 0.1 | 5.745 |
+| 0.3162 | 6.228 |
+| 1 | 7.650 |
+
+Chosen alpha: **0.001** (CV RMSE 5.421 min).
+
+At its chosen strength, Lasso sets **11** of 30 coefficients exactly to zero: `items`, `rating`, `hour_sin`, `restaurant_freq`, `city_Delhi`, `city_Mumbai`, `city_Pune`, `payment_mode_cod`, `payment_mode_wallet`, `cuisine_Pizza`, `value_band_very_high`. A zeroed dummy means that category is no different from its baseline category.
+
+**Why Lasso can zero a coefficient and Ridge cannot.** Ridge penalises the *square* of each coefficient, so as a coefficient shrinks the penalty on it shrinks even faster and there is no pressure to reach exactly zero. Lasso penalises the *absolute value*, which pushes with constant force all the way down, so a weak feature's coefficient is driven to exactly zero and Lasso performs feature selection.
+

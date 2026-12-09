@@ -6,7 +6,7 @@ import pandas as pd
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 from sklearn.base import clone
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import ElasticNet, Lasso, LinearRegression, Ridge
 from sklearn.model_selection import KFold, cross_validate
 from sklearn.neighbors import KNeighborsRegressor
 
@@ -208,6 +208,58 @@ report += [
     "| Feature | Coefficient (min) | Meaning |",
     "| --- | --- | --- |",
 ] + coef_lines + [""]
+
+# =====================================================================
+# Task 4: regularisation (Ridge, Lasso, ElasticNet) with a logarithmic penalty grid
+# =====================================================================
+grids = {
+    "Ridge": (lambda a: Ridge(alpha=a), np.logspace(-3, 2, 11), "ridge"),
+    "Lasso": (lambda a: Lasso(alpha=a, max_iter=20000), np.logspace(-4, 0, 9), "lasso"),
+    "ElasticNet": (lambda a: ElasticNet(alpha=a, l1_ratio=0.5, max_iter=20000),
+                   np.logspace(-4, 0, 9), "enet"),
+}
+chosen = {}
+reg_tables = {}
+for model_name, (make_model, alphas, tag) in grids.items():
+    rows = []
+    for a in alphas:
+        cv_mean, val = run_experiment(
+            f"{tag}_a{a:.4g}", model_name, make_pipeline(make_model(a), linear=True),
+            {"alpha": float(a)} if model_name != "ElasticNet" else {"alpha": float(a), "l1_ratio": 0.5},
+            "log-spaced penalty grid")
+        rows.append((float(a), cv_mean))
+    best_alpha, best_cv = min(rows, key=lambda r: r[1])
+    chosen[model_name] = (best_alpha, best_cv)
+    reg_tables[model_name] = rows
+    print(f"{model_name}: best alpha {best_alpha:.4g} (CV RMSE {best_cv:.3f})")
+
+# Lasso at its chosen strength: which coefficients are exactly zero?
+lasso_pipe = make_pipeline(Lasso(alpha=chosen["Lasso"][0], max_iter=20000), linear=True).fit(train, y_train)
+lasso_coefs = lasso_pipe.named_steps["model"].coef_
+zero_names = [str(n).replace("num__", "").replace("cat__", "")
+              for n, c in zip(lasso_pipe.named_steps["prep"].get_feature_names_out(), lasso_coefs) if c == 0]
+print(f"Lasso sets {len(zero_names)} of {len(lasso_coefs)} coefficients to exactly zero:", zero_names)
+
+report += ["## Regularisation", "",
+           "Each model's penalty strength (alpha) was chosen by 5-fold cross-validation on the "
+           "training set over a logarithmic grid (ElasticNet uses l1_ratio = 0.5). Features are standardised.", ""]
+for model_name, rows in reg_tables.items():
+    report += [f"**{model_name}**", "", "| alpha | mean CV RMSE (min) |", "| --- | --- |"]
+    report += [f"| {a:.4g} | {v:.3f} |" for a, v in rows]
+    report += ["", f"Chosen alpha: **{chosen[model_name][0]:.4g}** (CV RMSE {chosen[model_name][1]:.3f} min).", ""]
+zero_text = ", ".join(f"`{n}`" for n in zero_names) if zero_names else "none"
+report += [
+    f"At its chosen strength, Lasso sets **{len(zero_names)}** of {len(lasso_coefs)} coefficients "
+    f"exactly to zero: {zero_text}. A zeroed dummy means that category is no different from its "
+    "baseline category.",
+    "",
+    "**Why Lasso can zero a coefficient and Ridge cannot.** Ridge penalises the *square* of each "
+    "coefficient, so as a coefficient shrinks the penalty on it shrinks even faster and there is "
+    "no pressure to reach exactly zero. Lasso penalises the *absolute value*, which pushes with "
+    "constant force all the way down, so a weak feature's coefficient is driven to exactly zero "
+    "and Lasso performs feature selection.",
+    "",
+]
 
 # ---- Write the experiment log ----
 os.makedirs("experiments", exist_ok=True)
