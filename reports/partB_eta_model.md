@@ -130,3 +130,28 @@ At its chosen strength, Lasso sets **11** of 30 coefficients exactly to zero: `i
 
 **Why Lasso can zero a coefficient and Ridge cannot.** Ridge penalises the *square* of each coefficient, so as a coefficient shrinks the penalty on it shrinks even faster and there is no pressure to reach exactly zero. Lasso penalises the *absolute value*, which pushes with constant force all the way down, so a weak feature's coefficient is driven to exactly zero and Lasso performs feature selection.
 
+## Tree ensembles
+
+**Random forest** ({'n_estimators': 200, 'min_samples_leaf': 10, 'max_features': 0.5}), fitted on the 80 percent part of the training set:
+
+- Out-of-bag R-squared: **0.8366**
+- R-squared on the 20 percent ETA validation split: **0.8371**
+- R-squared on the test set (reporting figure only, nothing chosen with it): 0.8328
+- The out-of-bag and validation values are close, so the forest is not overfitting: each tree is scored on the rows it did not see, which is an honest estimate.
+
+Five most important features of the random forest:
+
+| Rank | Impurity-based | Permutation (validation split) |
+| --- | --- | --- |
+| 1 | distance_km (0.613) | distance_km (0.931) |
+| 2 | distance_x_rain (0.133) | avg_prep_min (0.193) |
+| 3 | avg_prep_min (0.124) | distance_x_rain (0.094) |
+| 4 | rider_load (0.025) | rider_load (0.036) |
+| 5 | weather_clear (0.025) | is_peak_hour (0.031) |
+
+The two rankings can disagree because impurity importance is computed from the training fit and favours features with many possible split points, while permutation importance measures how much held-out accuracy drops when a feature is shuffled; when features are correlated, shuffling one leaves its correlated partner to compensate.
+
+**XGBoost with early stopping** (learning rate 0.05, depth 4, up to 2,000 rounds, stop after 50 rounds without improvement on the ETA validation split): best iteration **147**, validation RMSE 5.472 min.
+
+**Randomised search** (20 sampled XGBoost configurations, 5-fold CV): best CV RMSE 5.498 min with {"colsample_bytree": 1.0, "learning_rate": 0.05, "max_depth": 2, "min_child_weight": 1, "n_estimators": 400, "subsample": 0.6}.
+

@@ -6,6 +6,11 @@ import pandas as pd
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 from sklearn.base import clone
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.inspection import permutation_importance
+from sklearn.metrics import r2_score
+from sklearn.model_selection import ParameterSampler
+from xgboost import XGBRegressor
 from sklearn.linear_model import ElasticNet, Lasso, LinearRegression, Ridge
 from sklearn.model_selection import KFold, cross_validate
 from sklearn.neighbors import KNeighborsRegressor
@@ -259,6 +264,93 @@ report += [
     "constant force all the way down, so a weak feature's coefficient is driven to exactly zero "
     "and Lasso performs feature selection.",
     "",
+]
+
+# =====================================================================
+# Task 5: tree ensembles (random forest with OOB, XGBoost with early stopping)
+# =====================================================================
+RF_PARAMS = {"n_estimators": 200, "min_samples_leaf": 10, "max_features": 0.5}
+
+# Random forest on the 80% part, out-of-bag scoring enabled
+rf_pipe = make_pipeline(
+    RandomForestRegressor(**RF_PARAMS, oob_score=True, n_jobs=-1, random_state=42), linear=False
+).fit(ETA_TRAIN, ETA_TRAIN["delivery_time_min"])
+rf = rf_pipe.named_steps["model"]
+rf_oob_r2 = float(rf.oob_score_)
+rf_val_r2 = float(r2_score(ETA_VAL["delivery_time_min"], rf_pipe.predict(ETA_VAL)))
+rf_test_r2 = float(r2_score(y_test, rf_pipe.predict(test)))      # reporting figure only
+print(f"Random forest: OOB R2 {rf_oob_r2:.4f}, ETA-validation R2 {rf_val_r2:.4f}, "
+      f"test R2 {rf_test_r2:.4f} (reporting figure)")
+run_experiment("rf_01", "RandomForestRegressor",
+               make_pipeline(RandomForestRegressor(**RF_PARAMS, n_jobs=-1, random_state=42), linear=False),
+               RF_PARAMS, "fixed configuration; OOB R2 reported in the report")
+
+# Importance by two methods (on the transformed columns so the names line up)
+prep_rf = rf_pipe[:-1]
+feat_names = [str(n).replace("num__", "").replace("cat__", "")
+              for n in prep_rf.named_steps["prep"].get_feature_names_out()]
+Xv = prep_rf.transform(ETA_VAL)
+imp_impurity = pd.Series(rf.feature_importances_, index=feat_names).sort_values(ascending=False)
+perm = permutation_importance(rf, Xv, ETA_VAL["delivery_time_min"], n_repeats=5,
+                              random_state=42, n_jobs=-1)
+imp_perm = pd.Series(perm.importances_mean, index=feat_names).sort_values(ascending=False)
+print("Impurity top 5:", list(imp_impurity.head(5).index))
+print("Permutation top 5:", list(imp_perm.head(5).index))
+
+# XGBoost with early stopping on the ETA validation split (never inside cross-validation)
+xgb_prep = make_pipeline(LinearRegression(), linear=False)[:-1].fit(ETA_TRAIN)
+Xt = xgb_prep.transform(ETA_TRAIN)
+Xv2 = xgb_prep.transform(ETA_VAL)
+xgb_es = XGBRegressor(n_estimators=2000, learning_rate=0.05, max_depth=4, subsample=0.8,
+                      colsample_bytree=0.8, early_stopping_rounds=50, eval_metric="rmse",
+                      random_state=42, n_jobs=-1)
+xgb_es.fit(Xt, ETA_TRAIN["delivery_time_min"],
+           eval_set=[(Xv2, ETA_VAL["delivery_time_min"])], verbose=False)
+best_iter = int(xgb_es.best_iteration)
+print(f"XGBoost best iteration: {best_iter}, validation RMSE {xgb_es.best_score:.3f}")
+XGB_FIXED = {"n_estimators": best_iter + 1, "learning_rate": 0.05, "max_depth": 4,
+             "subsample": 0.8, "colsample_bytree": 0.8}
+run_experiment("xgb_es", "XGBRegressor",
+               make_pipeline(XGBRegressor(**XGB_FIXED, random_state=42, n_jobs=-1), linear=False),
+               XGB_FIXED, f"n_estimators set from early stopping (best iteration {best_iter}); "
+                          "early stopping itself is not used inside cross-validation")
+
+# Randomised search: 20 sampled XGBoost configurations
+space = {"n_estimators": [100, 200, 300, 400], "learning_rate": [0.03, 0.05, 0.1, 0.2],
+         "max_depth": [2, 3, 4, 5, 6], "subsample": [0.6, 0.8, 1.0],
+         "colsample_bytree": [0.6, 0.8, 1.0], "min_child_weight": [1, 3, 5, 10]}
+rs_rows = []
+for i, params in enumerate(ParameterSampler(space, n_iter=20, random_state=42), start=1):
+    cv_mean, val = run_experiment(
+        f"xgb_rs{i:02d}", "XGBRegressor",
+        make_pipeline(XGBRegressor(**params, random_state=42, n_jobs=-1), linear=False),
+        params, "randomised search")
+    rs_rows.append((i, params, cv_mean))
+best_rs = min(rs_rows, key=lambda r: r[2])
+print(f"Best randomised-search XGBoost: {best_rs[1]} (CV RMSE {best_rs[2]:.3f})")
+
+report += [
+    "## Tree ensembles", "",
+    f"**Random forest** ({RF_PARAMS}), fitted on the 80 percent part of the training set:", "",
+    f"- Out-of-bag R-squared: **{rf_oob_r2:.4f}**",
+    f"- R-squared on the 20 percent ETA validation split: **{rf_val_r2:.4f}**",
+    f"- R-squared on the test set (reporting figure only, nothing chosen with it): {rf_test_r2:.4f}",
+    "- The out-of-bag and validation values are close, so the forest is not overfitting: each "
+    "tree is scored on the rows it did not see, which is an honest estimate.", "",
+    "Five most important features of the random forest:", "",
+    "| Rank | Impurity-based | Permutation (validation split) |", "| --- | --- | --- |",
+] + [f"| {r + 1} | {imp_impurity.index[r]} ({imp_impurity.iloc[r]:.3f}) | "
+     f"{imp_perm.index[r]} ({imp_perm.iloc[r]:.3f}) |" for r in range(5)] + [
+    "",
+    "The two rankings can disagree because impurity importance is computed from the training "
+    "fit and favours features with many possible split points, while permutation importance "
+    "measures how much held-out accuracy drops when a feature is shuffled; when features are "
+    "correlated, shuffling one leaves its correlated partner to compensate.", "",
+    f"**XGBoost with early stopping** (learning rate 0.05, depth 4, up to 2,000 rounds, stop after "
+    f"50 rounds without improvement on the ETA validation split): best iteration **{best_iter}**, "
+    f"validation RMSE {xgb_es.best_score:.3f} min.", "",
+    f"**Randomised search** (20 sampled XGBoost configurations, 5-fold CV): best CV RMSE "
+    f"{best_rs[2]:.3f} min with {json.dumps(best_rs[1], sort_keys=True)}.", "",
 ]
 
 # ---- Write the experiment log ----
