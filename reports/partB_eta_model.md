@@ -155,3 +155,54 @@ The two rankings can disagree because impurity importance is computed from the t
 
 **Randomised search** (20 sampled XGBoost configurations, 5-fold CV): best CV RMSE 5.498 min with {"colsample_bytree": 1.0, "learning_rate": 0.05, "max_depth": 2, "min_child_weight": 1, "n_estimators": 400, "subsample": 0.6}.
 
+## Final model and success criterion
+
+**Selection rule:** the configuration with the lowest mean 5-fold cross-validated RMSE among all 67 logged runs, chosen without looking at the test set. It is run `lasso_a0.01` (Lasso, {"alpha": 0.01}), with CV RMSE 5.416 min and validation RMSE 5.412 min. It was then refitted on the whole training set and evaluated on the test set once.
+
+| Figure | Value |
+| --- | --- |
+| Baseline test RMSE | 14.750 min |
+| Target (30% lower) | 10.325 min |
+| FINAL test RMSE (FINAL row of the log) | **5.579 min** |
+| FINAL test MAE | 4.145 min |
+| FINAL test R-squared | 0.8569 |
+| Reduction versus baseline | 62.2% |
+| Success criterion met | **Yes** |
+
+Candidates within about one standard deviation of each other on cross-validation (the linear family, the random forest and XGBoost) are practically tied; the rule simply takes the lowest.
+
+## Residual and segment analysis (test set)
+
+Residual (actual minus predicted): mean **0.007** min, standard deviation **5.579** min.
+
+| City | Orders | RMSE (min) | Residual SD (min) |
+| --- | --- | --- | --- |
+| Bengaluru | 518 | 5.281 | 5.287 |
+| Delhi | 450 | 5.481 | 5.485 |
+| Hyderabad | 426 | 5.428 | 5.434 |
+| Mumbai | 525 | 5.427 | 5.429 |
+| Pune | 473 | 6.250 | 6.250 |
+
+Distance bands (cut points at 3 km and 5 km):
+
+| Segment | Orders | RMSE (min) | Residual SD (min) |
+| --- | --- | --- | --- |
+| short (<=3 km) | 950 | 4.346 | 4.349 |
+| medium (3-5 km) | 665 | 4.918 | 4.921 |
+| long (>5 km) | 686 | 5.680 | 5.681 |
+| distance missing | 91 | 14.178 | 14.163 |
+
+The spread of errors **grows** with distance (residual SD by band: 4.35, 4.92, 5.68 min). Because the error is not the same everywhere, the estimate should be shown as a range or with a margin for long and unclear trips rather than as one exact minute.
+
+**In business terms:** a typical estimate is off by about 5.6 minutes (the average miss is 4.1 minutes), compared with 14.7 minutes if every customer were quoted the average.
+
+**Limitations:** the model only knows the features listed in the leakage register, so events outside them (traffic incidents, a rider's breakdown) are invisible to it, and it was trained on January to April data only. It is least reliable where the errors are widest in the table above, and for orders with no recorded distance, where the distance feature is filled with a typical value.
+
+## Saved artefact
+
+- File: `models/eta_pipeline.joblib` (0.003 MB, saved with `joblib.dump(..., compress=3)`; under the 25 MB limit)
+- SHA-256: `9799a9c6643809753cb1ed40c641e1dd7cd10e2ad5613fc302761ac37e584d21`
+- The pipeline starts with `build_features` (through `FunctionTransformer` with the training-set restaurant counts inside), so loading it needs the repository's `src` folder on the Python path.
+- It loads and predicts the first five rows of `data/test.csv`.
+- **Security note:** a model file is a pickle and can run arbitrary code when loaded. Never load a model file from an untrusted source.
+

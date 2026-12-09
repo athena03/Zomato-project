@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+
+import joblib
 import numpy as np
 import pandas as pd
 from sklearn.pipeline import Pipeline
@@ -8,7 +10,7 @@ from sklearn.preprocessing import FunctionTransformer
 from sklearn.base import clone
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.inspection import permutation_importance
-from sklearn.metrics import r2_score
+from sklearn.metrics import mean_absolute_error, r2_score
 from sklearn.model_selection import ParameterSampler
 from xgboost import XGBRegressor
 from sklearn.linear_model import ElasticNet, Lasso, LinearRegression, Ridge
@@ -351,6 +353,143 @@ report += [
     f"validation RMSE {xgb_es.best_score:.3f} min.", "",
     f"**Randomised search** (20 sampled XGBoost configurations, 5-fold CV): best CV RMSE "
     f"{best_rs[2]:.3f} min with {json.dumps(best_rs[1], sort_keys=True)}.", "",
+]
+
+# =====================================================================
+# Task 6: choose the final model (validation and CV only), test it ONCE
+# =====================================================================
+def build_model(model_name, params):
+    """Rebuild a logged configuration; returns (estimator, is_linear_family)."""
+    p = dict(params)
+    if model_name == "LinearRegression":
+        return LinearRegression(), True
+    if model_name == "Ridge":
+        return Ridge(**p), True
+    if model_name == "Lasso":
+        return Lasso(**p, max_iter=20000), True
+    if model_name == "ElasticNet":
+        return ElasticNet(**p, max_iter=20000), True
+    if model_name == "KNeighborsRegressor":
+        return KNeighborsRegressor(**p), False
+    if model_name == "RandomForestRegressor":
+        return RandomForestRegressor(**p, n_jobs=-1, random_state=42), False
+    if model_name == "XGBRegressor":
+        return XGBRegressor(**p, random_state=42, n_jobs=-1), False
+    raise ValueError(model_name)
+
+
+# Selection rule: lowest mean cross-validated RMSE over every logged run (no test data involved)
+chosen_run = min(runs, key=lambda r: r["cv_rmse_mean"])
+chosen_params = json.loads(chosen_run["params_json"])
+estimator, is_linear = build_model(chosen_run["model"], chosen_params)
+final_pipe = make_pipeline(estimator, linear=is_linear).fit(train, y_train)   # refit on whole training set
+
+# The single evaluation on the test set
+test_pred = final_pipe.predict(test)
+final_rmse = rmse(y_test, test_pred)
+final_mae = float(mean_absolute_error(y_test, test_pred))
+final_r2 = float(r2_score(y_test, test_pred))
+runs.append({
+    "run_id": "FINAL", "model": chosen_run["model"], "data_version": DATA_VERSION,
+    "params_json": chosen_run["params_json"],
+    "cv_rmse_mean": chosen_run["cv_rmse_mean"], "cv_rmse_std": chosen_run["cv_rmse_std"],
+    "val_rmse": chosen_run["val_rmse"], "test_rmse": final_rmse, "test_mae": final_mae,
+    "test_r2": final_r2,
+    "notes": f"chosen run {chosen_run['run_id']}; refit on the whole training set; test set used once",
+})
+reduction = 100 * (1 - final_rmse / baseline_rmse)
+met = final_rmse <= target_rmse
+print(f"FINAL model: {chosen_run['model']} {chosen_params} (from run {chosen_run['run_id']})")
+print(f"FINAL test RMSE {final_rmse:.3f}, MAE {final_mae:.3f}, R2 {final_r2:.4f}; "
+      f"{reduction:.1f}% below the baseline; target met: {met}")
+
+report += [
+    "## Final model and success criterion", "",
+    f"**Selection rule:** the configuration with the lowest mean 5-fold cross-validated RMSE among all "
+    f"{len(runs) - 1} logged runs, chosen without looking at the test set. It is run "
+    f"`{chosen_run['run_id']}` ({chosen_run['model']}, {chosen_run['params_json']}), with CV RMSE "
+    f"{chosen_run['cv_rmse_mean']:.3f} min and validation RMSE {chosen_run['val_rmse']:.3f} min. "
+    "It was then refitted on the whole training set and evaluated on the test set once.", "",
+    "| Figure | Value |", "| --- | --- |",
+    f"| Baseline test RMSE | {baseline_rmse:.3f} min |",
+    f"| Target (30% lower) | {target_rmse:.3f} min |",
+    f"| FINAL test RMSE (FINAL row of the log) | **{final_rmse:.3f} min** |",
+    f"| FINAL test MAE | {final_mae:.3f} min |",
+    f"| FINAL test R-squared | {final_r2:.4f} |",
+    f"| Reduction versus baseline | {reduction:.1f}% |",
+    f"| Success criterion met | **{'Yes' if met else 'No'}** |", "",
+    "Candidates within about one standard deviation of each other on cross-validation (the linear "
+    "family, the random forest and XGBoost) are practically tied; the rule simply takes the lowest.", "",
+]
+
+# =====================================================================
+# Task 7: residual and segment analysis on the test set
+# =====================================================================
+resid = np.asarray(y_test) - test_pred          # actual minus predicted
+seg = test.assign(resid=resid)
+band_cuts = [0, 3, 5, np.inf]
+seg["band"] = pd.cut(seg["distance_km"], bins=band_cuts, labels=["short (<=3 km)", "medium (3-5 km)", "long (>5 km)"])
+
+
+def seg_row(label, part):
+    return f"| {label} | {len(part)} | {np.sqrt((part['resid'] ** 2).mean()):.3f} | {part['resid'].std():.3f} |"
+
+
+city_rows = [seg_row(c, g) for c, g in seg.groupby("city")]
+band_rows = [seg_row(str(b), g) for b, g in seg.groupby("band", observed=True)]
+missing_part = seg[seg["distance_km"].isna()]
+band_sd = [g["resid"].std() for _, g in seg.groupby("band", observed=True)]
+widening = band_sd[0] < band_sd[1] < band_sd[2]
+print(f"Residual mean {resid.mean():.3f}, sd {resid.std():.3f}; error SD by band: "
+      f"{[round(x, 2) for x in band_sd]}; widening: {widening}")
+
+report += [
+    "## Residual and segment analysis (test set)", "",
+    f"Residual (actual minus predicted): mean **{resid.mean():.3f}** min, standard deviation **{resid.std():.3f}** min.", "",
+    "| City | Orders | RMSE (min) | Residual SD (min) |", "| --- | --- | --- | --- |",
+] + city_rows + [
+    "", "Distance bands (cut points at 3 km and 5 km):", "",
+    "| Segment | Orders | RMSE (min) | Residual SD (min) |", "| --- | --- | --- | --- |",
+] + band_rows + [seg_row("distance missing", missing_part), "",
+    f"The spread of errors {'**grows** with distance' if widening else 'does **not** grow steadily with distance'} "
+    f"(residual SD by band: {', '.join(f'{x:.2f}' for x in band_sd)} min). "
+    "Because the error is not the same everywhere, the estimate should be shown as a range or with "
+    "a margin for long and unclear trips rather than as one exact minute.", "",
+    f"**In business terms:** a typical estimate is off by about {final_rmse:.1f} minutes "
+    f"(the average miss is {final_mae:.1f} minutes), compared with {baseline_rmse:.1f} minutes if "
+    "every customer were quoted the average.", "",
+    "**Limitations:** the model only knows the features listed in the leakage register, so events "
+    "outside them (traffic incidents, a rider's breakdown) are invisible to it, and it was trained "
+    "on January to April data only. It is least reliable where the errors are widest in the table "
+    "above, and for orders with no recorded distance, where the distance feature is filled with a "
+    "typical value.", "",
+]
+
+# =====================================================================
+# Task 8: save the final pipeline as an artefact
+# =====================================================================
+os.makedirs("models", exist_ok=True)
+ARTEFACT = "models/eta_pipeline.joblib"
+joblib.dump(final_pipe, ARTEFACT, compress=3)
+size_mb = os.path.getsize(ARTEFACT) / 1e6
+with open(ARTEFACT, "rb") as fh:
+    artefact_hash = hashlib.sha256(fh.read()).hexdigest()
+loaded = joblib.load(ARTEFACT)
+five = loaded.predict(test.head(5))
+assert len(five) == 5 and np.isfinite(five).all()
+assert size_mb < 25, "artefact is too large"
+print(f"Saved {ARTEFACT}: {size_mb:.3f} MB, SHA-256 {artefact_hash}")
+print("Loaded model predicts the first five test rows:", np.round(five, 1))
+
+report += [
+    "## Saved artefact", "",
+    f"- File: `{ARTEFACT}` ({size_mb:.3f} MB, saved with `joblib.dump(..., compress=3)`; under the 25 MB limit)",
+    f"- SHA-256: `{artefact_hash}`",
+    "- The pipeline starts with `build_features` (through `FunctionTransformer` with the training-set "
+    "restaurant counts inside), so loading it needs the repository's `src` folder on the Python path.",
+    "- It loads and predicts the first five rows of `data/test.csv`.",
+    "- **Security note:** a model file is a pickle and can run arbitrary code when loaded. "
+    "Never load a model file from an untrusted source.", "",
 ]
 
 # ---- Write the experiment log ----
