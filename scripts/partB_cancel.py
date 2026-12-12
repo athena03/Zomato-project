@@ -1,7 +1,14 @@
+import inspect
 import os
 import numpy as np
 import pandas as pd
+from imblearn.over_sampling import SMOTE
+from imblearn.pipeline import Pipeline as ImbPipeline
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_validate
+from sklearn.tree import DecisionTreeClassifier, export_text
+from xgboost import XGBClassifier
 from sklearn.metrics import (average_precision_score, confusion_matrix, f1_score,
                              precision_score, recall_score, roc_auc_score)
 from sklearn.pipeline import Pipeline
@@ -154,6 +161,129 @@ report += [
     f"{n_actually} of the five were in fact cancelled. The default model flags very few orders "
     "(low recall); class weights move the effective cut-off and trade many more false alarms for "
     "catching far more real cancellations.", "",
+]
+
+# =====================================================================
+# Five approaches compared with stratified 5-fold cross-validation
+# (the SAME folds for every approach; SMOTE only inside each training fold)
+# =====================================================================
+FOLDS = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+scale_pos = float((y_train == 0).sum() / (y_train == 1).sum())
+
+
+def make_smote_pipeline():
+    """imblearn pipeline: the SMOTE step is applied only when fitting, i.e. only on the
+    training part of each fold; the validation fold and the test set pass through untouched."""
+    return ImbPipeline([
+        ("features", FunctionTransformer(build_features, kw_args={"freq_counts": freq_counts})),
+        ("prep", make_preprocessor(linear=True)),
+        ("smote", SMOTE(random_state=42)),
+        ("model", LogisticRegression()),
+    ])
+
+
+approaches = {
+    "(a) Logistic regression, default": make_pipeline(LogisticRegression(), linear=True),
+    "(b) Logistic regression, class weights": make_pipeline(LogisticRegression(class_weight="balanced"), linear=True),
+    "(c) Logistic regression + SMOTE": make_smote_pipeline(),
+    "(d) Random forest, class weights": make_pipeline(
+        RandomForestClassifier(n_estimators=200, min_samples_leaf=5, class_weight="balanced",
+                               n_jobs=-1, random_state=42), linear=False),
+    "(e) XGBoost, scale_pos_weight": make_pipeline(
+        XGBClassifier(n_estimators=200, max_depth=3, learning_rate=0.05, subsample=0.8,
+                      scale_pos_weight=scale_pos, random_state=42, n_jobs=-1), linear=False),
+}
+SCORING = {"precision": "precision", "recall": "recall", "f1": "f1",
+           "pr_auc": "average_precision", "roc_auc": "roc_auc"}
+cv_rows = []
+for name, pipe in approaches.items():
+    res = cross_validate(pipe, train, y_train, cv=FOLDS, scoring=SCORING)
+    row = {"name": name}
+    for key in SCORING:
+        row[key] = float(res[f"test_{key}"].mean())
+    row["pr_auc_sd"] = float(res["test_pr_auc"].std())
+    cv_rows.append(row)
+    print(f"{name}: P {row['precision']:.3f} R {row['recall']:.3f} F1 {row['f1']:.3f} "
+          f"PR-AUC {row['pr_auc']:.3f} (sd {row['pr_auc_sd']:.3f}) ROC-AUC {row['roc_auc']:.3f}")
+
+ranked = sorted(cv_rows, key=lambda r: r["pr_auc"], reverse=True)
+best_cv = ranked[0]
+gap = ranked[0]["pr_auc"] - ranked[1]["pr_auc"]
+near_tie = gap < best_cv["pr_auc_sd"]
+print(f"Best by mean CV PR-AUC: {best_cv['name']} ({best_cv['pr_auc']:.3f}); "
+      f"gap to second {gap:.3f}; fold sd {best_cv['pr_auc_sd']:.3f}; near-tie: {near_tie}")
+
+report += [
+    "## Five approaches compared (stratified 5-fold cross-validation on the training set)", "",
+    "Folds: `StratifiedKFold(n_splits=5, shuffle=True, random_state=42)`, identical for every approach. "
+    "Precision, recall and F1 are at the default 0.5 threshold; PR-AUC is `average_precision_score`.", "",
+] + table([[r["name"], f"{r['precision']:.3f}", f"{r['recall']:.3f}", f"{r['f1']:.3f}",
+            f"{r['pr_auc']:.3f}", f"{r['pr_auc_sd']:.3f}", f"{r['roc_auc']:.3f}"] for r in cv_rows],
+          ["Approach", "Precision", "Recall", "F1", "PR-AUC (mean)", "PR-AUC (fold SD)", "ROC-AUC"]) + [
+    "",
+    "**How oversampling stays inside the training folds.** Approach (c) uses `imblearn.pipeline.Pipeline` "
+    "(scikit-learn's own `Pipeline` rejects a sampler step). The SMOTE step runs only during `fit`, so in "
+    "each cross-validation round it adds synthetic cancellations to the training part of that fold only; "
+    "the validation fold, and the test set, are never oversampled. The structure is:", "",
+    "```", inspect.getsource(make_smote_pipeline).split('"""')[2].strip(), "```", "",
+    f"**Choice (criterion: highest mean cross-validated PR-AUC):** {best_cv['name']} "
+    f"({best_cv['pr_auc']:.3f}).",
+    (f"The runner-up is only {gap:.3f} behind, which is less than one fold standard deviation "
+     f"({best_cv['pr_auc_sd']:.3f}), so this is a **near-tie**; the stated criterion still picks "
+     f"{best_cv['name']}."
+     if near_tie else
+     f"The runner-up is {gap:.3f} behind, more than one fold standard deviation "
+     f"({best_cv['pr_auc_sd']:.3f}), so the lead is clear."), "",
+]
+
+# =====================================================================
+# Interpretable decision tree: unlimited versus pruned
+# =====================================================================
+tree_prep = make_pipeline(DecisionTreeClassifier(), linear=False)[:-1].fit(train)
+Xtr = tree_prep.transform(train)
+Xte = tree_prep.transform(test)
+tree_names = [str(n).replace("num__", "").replace("cat__", "")
+              for n in tree_prep.named_steps["prep"].get_feature_names_out()]
+
+
+def pr_auc(model, X, y):
+    return float(average_precision_score(y, model.predict_proba(X)[:, 1]))
+
+
+full_tree = DecisionTreeClassifier(criterion="gini", random_state=42).fit(Xtr, y_train)
+full_tr, full_te = pr_auc(full_tree, Xtr, y_train), pr_auc(full_tree, Xte, y_test)
+
+grid = GridSearchCV(DecisionTreeClassifier(criterion="gini", random_state=42),
+                    {"max_depth": [2, 3, 4], "min_samples_leaf": [20, 50, 100]},
+                    scoring="average_precision", cv=FOLDS)
+grid.fit(Xtr, y_train)
+pruned = grid.best_estimator_
+pr_tr, pr_te = pr_auc(pruned, Xtr, y_train), pr_auc(pruned, Xte, y_test)
+print(f"Unlimited tree: depth {full_tree.get_depth()}, leaves {full_tree.get_n_leaves()}, "
+      f"train PR-AUC {full_tr:.3f}, test PR-AUC {full_te:.3f}")
+print(f"Pruned tree {grid.best_params_}: train PR-AUC {pr_tr:.3f}, test PR-AUC {pr_te:.3f}")
+
+# Gini impurity of the root node by hand: 1 - sum of squared class proportions
+p1 = float(y_train.mean())
+gini_hand = 1 - (p1 ** 2 + (1 - p1) ** 2)
+gini_lib = float(pruned.tree_.impurity[0])
+assert abs(gini_hand - gini_lib) < 1e-9, "root Gini mismatch"
+print(f"Root Gini by hand {gini_hand:.6f} equals the library value {gini_lib:.6f} (assertion passed)")
+
+rules = export_text(pruned, feature_names=tree_names, max_depth=4)
+report += [
+    "## Decision tree: unlimited versus pruned", "",
+] + table([
+    ["Unlimited depth", f"depth {full_tree.get_depth()}, {full_tree.get_n_leaves()} leaves", f"{full_tr:.3f}", f"{full_te:.3f}", f"{full_tr - full_te:.3f}"],
+    [f"Pruned {grid.best_params_}", f"depth {pruned.get_depth()}, {pruned.get_n_leaves()} leaves", f"{pr_tr:.3f}", f"{pr_te:.3f}", f"{pr_tr - pr_te:.3f}"],
+], ["Tree", "Size", "Train PR-AUC", "Test PR-AUC", "Train minus test"]) + [
+    "",
+    "The unlimited tree memorises the training orders (near-perfect training score) and falls back on "
+    "the test set; pruning gives up training accuracy but shrinks the gap, which is the sign of a "
+    "model that generalises. The pruning settings were chosen by cross-validated PR-AUC on the training set.", "",
+    f"**Root Gini impurity by hand:** 1 - (p0^2 + p1^2) with p1 = {p1:.4f} gives **{gini_hand:.6f}**, "
+    f"equal to the library's root impurity {gini_lib:.6f} to within 1e-9 (asserted).", "",
+    "Rules of the pruned tree (depth at most 4):", "", "```", rules.rstrip(), "```", "",
 ]
 
 os.makedirs("reports", exist_ok=True)
