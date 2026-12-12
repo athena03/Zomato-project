@@ -60,8 +60,11 @@ NUMERIC = ["items", "order_value_inr", "distance_km", "rider_load", "promo_used"
 CATEGORICAL = ["city", "weather", "payment_mode", "cuisine", "value_band"]
 
 
-def make_preprocessor(linear=True, scale=True):
-    """Imputation, scaling and one-hot encoding, all fitted on training data only."""
+def make_preprocessor(linear=True, scale=True, extra_numeric=None):
+    """Imputation, scaling and one-hot encoding, all fitted on training data only.
+
+    extra_numeric lets a caller add columns (used only for the leakage demonstration).
+    """
     num_steps = [("impute", SimpleImputer(strategy="median"))]
     if scale:
         num_steps.append(("scale", StandardScaler()))
@@ -71,7 +74,7 @@ def make_preprocessor(linear=True, scale=True):
                                  handle_unknown="ignore", sparse_output=False)),
     ]
     return ColumnTransformer([
-        ("num", Pipeline(num_steps), NUMERIC),
+        ("num", Pipeline(num_steps), NUMERIC + list(extra_numeric or [])),
         ("cat", Pipeline(cat_steps), CATEGORICAL),
     ])
 
