@@ -138,3 +138,70 @@ Rules of the pruned tree (depth at most 4):
 |   |   |   |   |--- class: 0
 ```
 
+## Threshold tuning by business cost
+
+Model: (a) Logistic regression, default. Out-of-fold probabilities came from `cross_val_predict` on the training set with the same stratified folds. Cost per 1,000 orders = (120 x false negatives + 15 x false positives) / number of orders x 1,000. Thresholds 0.05 to 0.95 in steps of 0.01 were swept; the threshold with the lowest out-of-fold cost is **0.13** (INR 5495 per 1,000 orders; INR 7312 at 0.5). It is saved in `models/cancel_threshold.json`.
+
+Cost at selected thresholds on the training out-of-fold predictions:
+
+| Threshold | INR per 1,000 orders |
+| --- | --- |
+| 0.05 | 6649 |
+| 0.13 | 5495 |
+| 0.15 | 5537 |
+| 0.25 | 6254 |
+| 0.35 | 6699 |
+| 0.45 | 7213 |
+| 0.55 | 7522 |
+| 0.65 | 7741 |
+| 0.75 | 7757 |
+| 0.85 | 7839 |
+| 0.95 | 7851 |
+
+That **fixed** threshold, applied to the test set (the test set was not used to choose it):
+
+| Threshold | Test cost (INR per 1,000 orders) | Recall | Precision | TN | FP | FN | TP |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.13 | 5349 | 0.516 | 0.248 | 1990 | 245 | 76 | 81 |
+| 0.50 | 7249 | 0.089 | 0.538 | 2223 | 12 | 143 | 14 |
+
+Moving from 0.5 to 0.13 lowers the test cost by INR 1900 per 1,000 orders. A missed cancellation costs eight times as much as an unnecessary call, so the cost-optimal threshold sits far below 0.5: it is cheaper to make more calls than to miss cancellations.
+
+## Explanation with SHAP (XGBoost, TreeExplainer)
+
+Values are on the log-odds scale. Global importance is the mean absolute SHAP value over the test set:
+
+| Feature | Mean |SHAP| |
+| --- | --- |
+| distance_km | 0.476 |
+| rider_load | 0.472 |
+| order_value_inr | 0.435 |
+| payment_mode_cod | 0.418 |
+| promo_used | 0.235 |
+
+Base value (average log-odds): 0.0845. For each order below, base value plus the sum of its SHAP values was asserted to equal the model's raw margin (`predict(X, output_margin=True)`) to within 1e-4.
+
+**Highest predicted risk: order 107570** (probability 0.950, base + SHAP sum = 2.9526, raw margin = 2.9526)
+
+Top three contributions: a trip of 10.7 km (+1.045); heavy rain weather (+0.730); COD payment (+0.507).
+
+> Order 107570 has a predicted cancellation probability of 0.95, pushed up mainly by a trip of 10.7 km, heavy rain weather and COD payment; a confirmation call is worthwhile.
+
+**Near the median: order 103568** (probability 0.288, base + SHAP sum = -0.9033, raw margin = -0.9033)
+
+Top three contributions: COD payment (-0.400); a trip of 3.3 km (-0.390); no promo code (+0.156).
+
+> Order 103568 has a predicted cancellation probability of 0.29, pushed up mainly by no promo code; held down by COD payment and a trip of 3.3 km; it is borderline, so call it if rider capacity allows.
+
+**Lowest predicted risk: order 104266** (probability 0.017, base + SHAP sum = -4.0495, raw margin = -4.0495)
+
+Top three contributions: a rider who already carries 0 order(s) (-1.106); a restaurant that typically needs 31 minutes to prepare (-0.827); a promo code was used (-0.670).
+
+> Order 104266 has a predicted cancellation probability of 0.02, held down by a rider who already carries 0 order(s), a restaurant that typically needs 31 minutes to prepare and a promo code was used; no special action is needed.
+
+## Saved artefacts
+
+- `models/cancel_pipeline.joblib`: 0.004 MB (under 25 MB), SHA-256 `53c7475c951e12f2016e1d9b286ac7fe33b138012611bf336fc3f7e34c3e022a`. It is the chosen model ((a) Logistic regression, default) fitted on the whole training set, with `build_features` as its first step.
+- `models/cancel_threshold.json`: the cost-optimal threshold 0.13.
+- A model file is a pickle: never load one from an untrusted source.
+

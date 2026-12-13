@@ -1,0 +1,9 @@
+{
+  "threshold": 0.13,
+  "positive_class": "cancelled = 1",
+  "cost_false_negative_inr": 120,
+  "cost_false_positive_inr": 15,
+  "selected_on": "training out-of-fold predictions",
+  "oof_cost_inr_per_1000_orders": 5494.88,
+  "model": "(a) Logistic regression, default"
+}
