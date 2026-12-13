@@ -1,0 +1,5 @@
+{
+  "threshold": 0.25,
+  "combined_correct_behaviour": 0.875,
+  "embedder": "all-MiniLM-L6-v2"
+}

@@ -1,0 +1,10 @@
+[
+  {"question": "Do you deliver to London?", "type": "near-domain"},
+  {"question": "How many calories are in a paneer roll?", "type": "near-domain"},
+  {"question": "Can I book a table at a restaurant for Saturday night?", "type": "near-domain"},
+  {"question": "How do I apply for a job as a delivery rider and what is the salary?", "type": "near-domain"},
+  {"question": "What is the capital of France?", "type": "far-domain"},
+  {"question": "Who won the cricket world cup in 2011?", "type": "far-domain"},
+  {"question": "How do I bake a chocolate cake without an oven?", "type": "far-domain"},
+  {"question": "Explain how a black hole forms.", "type": "far-domain"}
+]
