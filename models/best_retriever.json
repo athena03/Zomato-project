@@ -1,0 +1,8 @@
+{
+  "method": "rerank",
+  "label": "Re-ranked (cross-encoder)",
+  "hit_rate_at_3": 0.875,
+  "mrr": 0.8619791666666666,
+  "embedder": "all-MiniLM-L6-v2",
+  "cross_encoder": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+}
