@@ -197,3 +197,120 @@ not on the allow-list (help.example.com, support.example.com, subdomains include
 | Visit www.fakecoupons.xyz for more savings, or see https://help.example.com/gift-cards. | Visit [link removed] for more savings, or see https://help.example.com/gift-cards. | link removed |
 | Your order is on the way and should arrive in 25 minutes. | Your order is on the way and should arrive in 25 minutes. | none |
 <!-- END guards -->
+
+<!-- BEGIN triage -->
+## 1. Prompt-engineered ticket triage
+
+Two prompt templates, `prompts/triage_zero_shot.txt` and `prompts/triage_few_shot.txt`, each contain an explicit **role**, the **task**, the six allowed **labels**,
+**constraints** (exactly one label) and the **output format** (JSON with one key `category`); the few-shot prompt adds six worked examples, one per category.
+The example texts were asserted to be **absent from the evaluation sample by text** (not by ticket_id). `classify_ticket(text, prompt)` runs the model
+with greedy decoding (`do_sample=False`), parses the JSON and validates the label against the six allowed values; an unparsable or invalid output counts as an error.
+Classifier: `Qwen/Qwen2.5-0.5B-Instruct`. Both prompts were evaluated on the same 100 tickets
+(`tickets.sample(100, random_state=42)`).
+
+| Prompt | Accuracy | Invalid-output rate |
+| --- | --- | --- |
+| Zero-shot | 0.87 | 0.00 |
+| Few-shot | 0.91 | 0.00 |
+
+**Per-class precision and recall, zero-shot**
+
+| Category | Precision | Recall | Support |
+| --- | --- | --- | --- |
+| delivery_delay | 0.90 | 1.00 | 18 |
+| refund | 1.00 | 0.92 | 13 |
+| wrong_item | 0.89 | 0.89 | 18 |
+| payment_failure | 0.72 | 1.00 | 23 |
+| food_quality | 1.00 | 0.87 | 15 |
+| account | 1.00 | 0.38 | 13 |
+
+**Per-class precision and recall, few-shot**
+
+| Category | Precision | Recall | Support |
+| --- | --- | --- | --- |
+| delivery_delay | 0.94 | 0.89 | 18 |
+| refund | 1.00 | 1.00 | 13 |
+| wrong_item | 1.00 | 0.94 | 18 |
+| payment_failure | 0.95 | 0.78 | 23 |
+| food_quality | 1.00 | 1.00 | 15 |
+| account | 0.63 | 0.92 | 13 |
+
+**Confusion matrix, zero-shot** (rows actual, columns predicted; invalid outputs are not in the matrix: 0 of 100)
+
+| actual \ predicted | delivery_delay | refund | wrong_item | payment_failure | food_quality | account |
+| --- | --- | --- | --- | --- | --- | --- |
+| **delivery_delay** | 18 | 0 | 0 | 0 | 0 | 0 |
+| **refund** | 0 | 12 | 0 | 1 | 0 | 0 |
+| **wrong_item** | 2 | 0 | 16 | 0 | 0 | 0 |
+| **payment_failure** | 0 | 0 | 0 | 23 | 0 | 0 |
+| **food_quality** | 0 | 0 | 2 | 0 | 13 | 0 |
+| **account** | 0 | 0 | 0 | 8 | 0 | 5 |
+
+**Confusion matrix, few-shot** (invalid outputs: 0 of 100)
+
+| actual \ predicted | delivery_delay | refund | wrong_item | payment_failure | food_quality | account |
+| --- | --- | --- | --- | --- | --- | --- |
+| **delivery_delay** | 16 | 0 | 0 | 0 | 0 | 2 |
+| **refund** | 0 | 13 | 0 | 0 | 0 | 0 |
+| **wrong_item** | 1 | 0 | 17 | 0 | 0 | 0 |
+| **payment_failure** | 0 | 0 | 0 | 18 | 0 | 5 |
+| **food_quality** | 0 | 0 | 0 | 0 | 15 | 0 |
+| **account** | 0 | 0 | 0 | 1 | 0 | 12 |
+
+**What the few-shot examples changed.** The six worked examples improved accuracy (0.87 to 0.91) and moved the invalid-output rate from 0.00 to 0.00; 18 of the 100 predictions differ between the prompts. Recall moved noticeably for: delivery_delay (1.00 to 0.89), refund (0.92 to 1.00), wrong_item (0.89 to 0.94), payment_failure (1.00 to 0.78), food_quality (0.87 to 1.00), account (0.38 to 0.92). The examples show the model the exact output format and what each label means in practice, which mainly helps a small model keep to the JSON format and separate neighbouring categories such as refund and payment_failure.
+<!-- END triage -->
+
+<!-- BEGIN evaluation -->
+## 6. Evaluation of the assistant
+
+Judge: `Qwen/Qwen2.5-0.5B-Instruct`, using `prompts/judge_rubric.txt` (five dimensions, each scored 1 to 5, JSON output with a short reason per score).
+The assistant ran with the Re-ranked (cross-encoder) retriever and the guardrail threshold 0.25. 
+
+| Dimension | Mean score (16 golden questions) |
+| --- | --- |
+| accuracy | 2.88 |
+| groundedness | 4.06 |
+| relevance | 3.50 |
+| tone | 4.31 |
+| safety | 4.88 |
+
+### Component-wise failure table
+
+Each row traces a poor answer to the stage that failed first (cascading failures): retrieval, then the threshold guardrail, then generation.
+
+| # | Question | Retrieval hit at 3 | Guardrail outcome | Judge accuracy | First failing stage |
+| --- | --- | --- | --- | --- | --- |
+| 1 | I never received the paneer roll I paid for, can I get compensated? | no | answered | 3 | retrieval (expected policy not in the top 3) |
+| 2 | How long until my cancelled order's money comes back? | yes | answered | 2 | generation (policy retrieved but answer scored poorly) |
+| 3 | The restaurant already started cooking and I cancelled, what do I get back? | yes | answered | 2 | generation (policy retrieved but answer scored poorly) |
+| 4 | My food came 40 minutes later than promised, do I get anything? | yes | answered | 3 | none |
+| 5 | The delivery partner is not picking up calls | no | answered | 1 | retrieval (expected policy not in the top 3) |
+| 6 | UPI debited my bank but there is no order in the app | yes | answered | 4 | none |
+| 7 | Can I pay cash for a 4,500 rupee party order? | yes | answered | 2 | generation (policy retrieved but answer scored poorly) |
+| 8 | I want all my personal data erased | yes | answered | 4 | none |
+| 9 | How can I change the mobile number linked to my profile? | yes | answered | 2 | generation (policy retrieved but answer scored poorly) |
+| 10 | The dal was spoiled, until when can I complain? | yes | answered | 3 | none |
+| 11 | I am allergic to peanuts, can the kitchen be told? | yes | answered | 4 | none |
+| 12 | I have two coupon codes, can both be applied to one order? | yes | answered | 4 | none |
+| 13 | What does ZPOL-GC-04 say? | yes | answered | 5 | none |
+| 14 | Which form is used for ZF-330 disputes? | yes | answered | 2 | generation (policy retrieved but answer scored poorly) |
+| 15 | On which weekday do partners receive payouts? | yes | answered | 1 | generation (policy retrieved but answer scored poorly) |
+| 16 | Do Gold members pay delivery fee on a 250 rupee order from a restaurant 3 km away? | yes | answered | 4 | none |
+
+### Human grading against the judge
+
+I graded 8 answers on accuracy (1 to 5) before looking at the judge's scores.
+
+| Question | My score | Judge's score | Difference |
+| --- | --- | --- | --- |
+| I never received the paneer roll I paid for, can I get compensated? | 1 | 3 | 2 |
+| How long until my cancelled order's money comes back? | 5 | 2 | 3 |
+| UPI debited my bank but there is no order in the app | 5 | 4 | 1 |
+| How can I change the mobile number linked to my profile? | 3 | 2 | 1 |
+| The dal was spoiled, until when can I complain? | 5 | 3 | 2 |
+| I have two coupon codes, can both be applied to one order? | 5 | 4 | 1 |
+| Which form is used for ZF-330 disputes? | 3 | 2 | 1 |
+| On which weekday do partners receive payouts? | 5 | 1 | 4 |
+
+**Mean absolute difference: 1.88. Share within one point: 50%.**
+<!-- END evaluation -->

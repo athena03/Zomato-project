@@ -1,0 +1,50 @@
+[
+  {
+    "question": "I never received the paneer roll I paid for, can I get compensated?",
+    "reference_policy": "Refunds for wrong or missing items are approved within 24 hours of delivery when the issue is reported in the app.",
+    "assistant_answer": "No, you cannot get compensated for receiving the paneer roll that was paid for. The policies mentioned state that if an order is cancelled after preparation has started, it will receive a refund of at most 50% of the food value. Since you did not complete your order within the specified time frame (Tuesday), the refund would be capped at 50%. Therefore, you would not be eligible for compensation based on these policies.",
+    "your_accuracy_score": 1
+  },
+  {
+    "question": "How long until my cancelled order's money comes back?",
+    "reference_policy": "An order cancelled before the restaurant accepts it is refunded in full to the original payment method within 5 to 7 working days.",
+    "assistant_answer": "Within 5 to 7 working days.",
+    "your_accuracy_score": 5
+  },
+  {
+    "question": "UPI debited my bank but there is no order in the app",
+    "reference_policy": "When money is debited but the order is not placed, the amount is automatically reversed within 3 working days.",
+    "assistant_answer": "If your UPI (Unified Payment Interface) was debited and there's no order in the app, it typically means that the transaction has been processed successfully, but the payment hasn't yet been credited to your bank account. The system will automatically reverse this transaction within 3 working days, which aligns with the \"When money is debited but the order is not placed\" instruction provided earlier. This process ensures that any outstanding transactions are settled promptly, allowing you to proceed with your payments as soon",
+    "your_accuracy_score": 5
+  },
+  {
+    "question": "How can I change the mobile number linked to my profile?",
+    "reference_policy": "Changing the registered phone number requires an OTP sent to both the old and the new number.",
+    "assistant_answer": "To change your mobile number linked to your profile, follow these steps:\n\n1. Log in to your account on the food delivery support platform.\n2. Navigate to the \"My Profile\" section within the system.\n3. Locate the option labeled \"Change Mobile Number.\"\n4. Enter the current mobile number that needs to be changed.\n5. Choose the new mobile number from the dropdown menu provided.\n6. Confirm the changes by clicking the \"Save Changes\" button or any other designated option.\n7.",
+    "your_accuracy_score": 3
+  },
+  {
+    "question": "The dal was spoiled, until when can I complain?",
+    "reference_policy": "Food quality complaints must be raised within 2 hours of delivery with a written description of the problem.",
+    "assistant_answer": "Until the dal is delivered and the complaint is raised within 2 hours with a written description of the problem.",
+    "your_accuracy_score": 5
+  },
+  {
+    "question": "I have two coupon codes, can both be applied to one order?",
+    "reference_policy": "Only one promo code can be applied to an order; stacking codes is not allowed.",
+    "assistant_answer": "No, you cannot apply both coupon codes simultaneously to one order. The policies state that stacking codes (combining multiple codes) is not allowed and that cash on delivery is not available for orders over INR 3,000. Additionally, cancelling an order before it starts receiving a refund means you receive a maximum 50% of the food value as a refund. Therefore, applying both coupon codes would result in a total refund amount exceeding the allowed limit.",
+    "your_accuracy_score": 5
+  },
+  {
+    "question": "Which form is used for ZF-330 disputes?",
+    "reference_policy": "Restaurant partners dispute a cancellation by submitting form ZF-330 within 48 hours of the cancellation.",
+    "assistant_answer": "[ZF-330]",
+    "your_accuracy_score": 3
+  },
+  {
+    "question": "On which weekday do partners receive payouts?",
+    "reference_policy": "Restaurant partners are paid out every Tuesday for orders completed in the previous week.",
+    "assistant_answer": "Tuesday",
+    "your_accuracy_score": 5
+  }
+]
