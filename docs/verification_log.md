@@ -156,17 +156,17 @@ Server start-up output:
 
 ```
 ... (earlier lines omitted)
-Loading weights:  31%|███       | 89/290 [00:02<00:08, 24.97it/s]
-Loading weights:  32%|███▏      | 92/290 [00:03<00:15, 12.51it/s]
-Loading weights:  32%|███▏      | 94/290 [00:04<00:17, 11.35it/s]
-Loading weights:  34%|███▍      | 98/290 [00:04<00:19, 10.01it/s]
-Loading weights:  35%|███▍      | 101/290 [00:04<00:18, 10.17it/s]
-Loading weights:  36%|███▌      | 103/290 [00:05<00:21,  8.81it/s]
-Loading weights:  36%|███▌      | 105/290 [00:06<00:33,  5.55it/s]
-Loading weights: 100%|██████████| 290/290 [00:06<00:00, 46.56it/s]
+Loading weights:   2%|▏         | 6/290 [00:00<00:07, 36.55it/s]
+Loading weights:   5%|▍         | 14/290 [00:00<00:05, 52.02it/s]
+Loading weights:  11%|█         | 31/290 [00:00<00:02, 88.43it/s]
+Loading weights:  14%|█▍        | 41/290 [00:00<00:02, 86.75it/s]
+Loading weights:  17%|█▋        | 50/290 [00:00<00:03, 70.81it/s]
+Loading weights:  27%|██▋       | 77/290 [00:00<00:01, 115.83it/s]
+Loading weights:  31%|███       | 90/290 [00:01<00:02, 79.85it/s] 
+Loading weights:  34%|███▍      | 100/290 [00:01<00:03, 62.22it/s]
+Loading weights: 100%|██████████| 290/290 [00:01<00:00, 196.08it/s]
 INFO:     Application startup complete.
 INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-INFO:     127.0.0.1:64181 - "GET /health HTTP/1.1" 200 OK
-INFO:     127.0.0.1:64182 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56987 - "GET /health HTTP/1.1" 200 OK
 ```
 <!-- END docker -->
